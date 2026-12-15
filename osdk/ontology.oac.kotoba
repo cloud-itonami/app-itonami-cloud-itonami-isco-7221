@@ -1,0 +1,122 @@
+; Pure Kotoba S-form Companion Ontology for cloud-itonami/app-itonami-cloud-itonami-isco-7221
+; Conforms to kotoba/oac/v1 S-form (zero EDN reader tags, Data != Authority).
+; Primary executable OSDK SSOT: osdk/ontology.mts + osdk/runtime.mts
+
+(ontology cloud.itonami.forgeshopschedulingcoordination.ontology
+  (:version 1)
+  (:schema-version "kotoba/oac/v1")
+  (:status :active-companion)
+  (:as-of "2026-12-15")
+  (:authority "cloud-itonami/app-itonami-cloud-itonami-isco-7221")
+  (:iri-base "https://itonami.cloud/ns/forge-shop-scheduling-coordination#")
+
+  (class :forge-shop-scheduling-coordination/ForgeCrewMember
+    (:extends [:kotoba/Resource])
+    (:implements [:forge-shop-scheduling-coordination/DomainGovernedArtifact])
+    (:primary-key :forge-shop-scheduling-coordination/entityId)
+    (:required [:forge-shop-scheduling-coordination/entityId :forge-shop-scheduling-coordination/crewName :forge-shop-scheduling-coordination/iscoRoleCode :forge-shop-scheduling-coordination/certificationLevel :forge-shop-scheduling-coordination/isAvailable :forge-shop-scheduling-coordination/lastUpdated])
+    (:invariant "Every decision must be recorded in GovernorDecisionRecord before any state transition; hard holds require human-in-the-loop interrupt and ca")
+    (:meaning "governor"))
+
+  (class :forge-shop-scheduling-coordination/ForgeTaskRecord
+    (:extends [:kotoba/Resource])
+    (:implements [:forge-shop-scheduling-coordination/DomainGovernedArtifact])
+    (:primary-key :forge-shop-scheduling-coordination/entityId)
+    (:required [:forge-shop-scheduling-coordination/entityId :forge-shop-scheduling-coordination/taskDescription :forge-shop-scheduling-coordination/scheduledStart :forge-shop-scheduling-coordination/estimatedDurationMinutes :forge-shop-scheduling-coordination/isCompleted :forge-shop-scheduling-coordination/temperatureTargetCelsius])
+    (:invariant "AdvisorRecommendation confidenceScore must be in [0.0, 1.0]; recommendations below 0.3 confidence must be escalated rather than auto-accepte")
+    (:meaning "advisor"))
+
+  (class :forge-shop-scheduling-coordination/SupplyOrder
+    (:extends [:kotoba/Resource])
+    (:implements [:forge-shop-scheduling-coordination/DomainGovernedArtifact])
+    (:primary-key :forge-shop-scheduling-coordination/entityId)
+    (:required [:forge-shop-scheduling-coordination/entityId :forge-shop-scheduling-coordination/materialType :forge-shop-scheduling-coordination/quantityKg :forge-shop-scheduling-coordination/isFulfilled :forge-shop-scheduling-coordination/orderedAt :forge-shop-scheduling-coordination/supplierName])
+    (:invariant "State graph transitions follow :intake -> :advise -> :govern -> :decide -> :commit with :ok? gate; :request-approval and :hold are terminal")
+    (:meaning "actor"))
+
+  (class :forge-shop-scheduling-coordination/GovernorDecisionRecord
+    (:extends [:kotoba/Resource])
+    (:implements [:forge-shop-scheduling-coordination/DomainGovernedArtifact])
+    (:primary-key :forge-shop-scheduling-coordination/entityId)
+    (:required [:forge-shop-scheduling-coordination/entityId :forge-shop-scheduling-coordination/decisionOutcome :forge-shop-scheduling-coordination/governorVersion :forge-shop-scheduling-coordination/isHardHold :forge-shop-scheduling-coordination/decidedAt :forge-shop-scheduling-coordination/rationale])
+    (:invariant "A ForgeTaskRecord cannot transition to :in-progress unless all linked SupplyOrders are fulfilled (isFulfilled = true).")
+    (:meaning "invariant"))
+
+  (class :forge-shop-scheduling-coordination/ForgeShopFacility
+    (:extends [:kotoba/Resource])
+    (:implements [:forge-shop-scheduling-coordination/DomainGovernedArtifact])
+    (:primary-key :forge-shop-scheduling-coordination/entityId)
+    (:required [:forge-shop-scheduling-coordination/entityId :forge-shop-scheduling-coordination/facilityName :forge-shop-scheduling-coordination/capacityUnits :forge-shop-scheduling-coordination/isActive :forge-shop-scheduling-coordination/commissionedAt :forge-shop-scheduling-coordination/floorAreaSquareMeters])
+    (:invariant "A ForgeCrewMember with isAvailable = false must not be assigned to any new ForgeTaskRecord; existing assignments must be released first.")
+    (:meaning "invariant"))
+
+  (class :forge-shop-scheduling-coordination/AdvisorRecommendation
+    (:extends [:kotoba/Resource])
+    (:implements [:forge-shop-scheduling-coordination/DomainGovernedArtifact])
+    (:primary-key :forge-shop-scheduling-coordination/entityId)
+    (:required [:forge-shop-scheduling-coordination/entityId :forge-shop-scheduling-coordination/recommendationText :forge-shop-scheduling-coordination/confidenceScore :forge-shop-scheduling-coordination/isAccepted :forge-shop-scheduling-coordination/generatedAt :forge-shop-scheduling-coordination/advisorModelVersion])
+    (:invariant "Data != Authority; requires VALIDATE_ONLY before execution.")
+    (:meaning "A recommendation produced by the Forge Worker Advisor during the :advise phase of the actor state graph, suggesting task assignments or resource allocations."))
+
+  (relation :forge-shop-scheduling-coordination/crewAssignedToTask
+    (:from :forge-shop-scheduling-coordination/ForgeCrewMember)
+    (:to :forge-shop-scheduling-coordination/ForgeTaskRecord)
+    (:foreign-key :forge-shop-scheduling-coordination/entityId))
+
+  (relation :forge-shop-scheduling-coordination/taskRequiresSupply
+    (:from :forge-shop-scheduling-coordination/ForgeTaskRecord)
+    (:to :forge-shop-scheduling-coordination/SupplyOrder)
+    (:foreign-key :forge-shop-scheduling-coordination/entityId))
+
+  (relation :forge-shop-scheduling-coordination/governorReviewedDecision
+    (:from :forge-shop-scheduling-coordination/AdvisorRecommendation)
+    (:to :forge-shop-scheduling-coordination/GovernorDecisionRecord)
+    (:foreign-key :forge-shop-scheduling-coordination/entityId))
+
+  (relation :forge-shop-scheduling-coordination/facilityHostsCrew
+    (:from :forge-shop-scheduling-coordination/ForgeShopFacility)
+    (:to :forge-shop-scheduling-coordination/ForgeCrewMember)
+    (:foreign-key :forge-shop-scheduling-coordination/entityId))
+
+  (relation :forge-shop-scheduling-coordination/facilityOperatesTasks
+    (:from :forge-shop-scheduling-coordination/ForgeShopFacility)
+    (:to :forge-shop-scheduling-coordination/ForgeTaskRecord)
+    (:foreign-key :forge-shop-scheduling-coordination/entityId))
+
+  (action :forge-shop-scheduling-coordination/assign-crew-to-task
+    (:target :forge-shop-scheduling-coordination/ForgeTaskRecord)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Assigns one or more ForgeCrewMembers to a ForgeTaskRecord, updating availability and scheduling state."))
+
+  (action :forge-shop-scheduling-coordination/submit-supply-order
+    (:target :forge-shop-scheduling-coordination/SupplyOrder)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Creates or updates a SupplyOrder record for raw material replenishment needed by forge-shop operations."))
+
+  (action :forge-shop-scheduling-coordination/record-governor-decision
+    (:target :forge-shop-scheduling-coordination/GovernorDecisionRecord)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Appends an immutable audit entry to the GovernorDecisionRecord log when the ForgeWorkerGovernor issues a decision."))
+
+  (action :forge-shop-scheduling-coordination/complete-forge-task
+    (:target :forge-shop-scheduling-coordination/ForgeTaskRecord)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Marks a ForgeTaskRecord as completed and releases associated crew members for reassignment."))
+
+  (action :forge-shop-scheduling-coordination/register-facility
+    (:target :forge-shop-scheduling-coordination/ForgeShopFacility)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Registers a new ForgeShopFacility record with capacity, area, and operational status for ISCO-08 7221 operations."))
+
+  (action :forge-shop-scheduling-coordination/accept-advisor-recommendation
+    (:target :forge-shop-scheduling-coordination/AdvisorRecommendation)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Marks an AdvisorRecommendation as accepted by the governor, triggering downstream task or supply actions."))
+
+)
